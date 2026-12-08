@@ -8,9 +8,12 @@
 
 from __future__ import annotations
 
+import agent_tasks.manager.mdp.isaaclab as mdp
 import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg
 from isaaclab.envs import DirectRLEnvCfg
+from isaaclab.managers import EventTermCfg as EventTerm
+from isaaclab.managers import SceneEntityCfg
 from isaaclab.scene import InteractiveSceneCfg
 from isaaclab.sensors import ContactSensorCfg, RayCasterCfg
 from isaaclab.sim import PhysxCfg, SimulationCfg
@@ -26,6 +29,7 @@ from agent_world.assets.wheelbipe_wl import (
 from agent_tasks.direct.wheelbipe.wheelbipe_wl.terrains_cfg import (
     WL_HEIGHT_SCAN_CLIP,
     WL_HEIGHT_SCAN_NUM_POINTS,
+    WL_RM_HARD_TERRAINS_CFG,
     WL_RM_ROUGH_TERRAINS_CFG,
     make_wl_height_scanner_cfg,
 )
@@ -139,6 +143,7 @@ class WheelbipeWLVmcFlatEnvCfg(DirectRLEnvCfg):
     cmd_ang_vel_z_range: tuple[float, float] = (-1.5, 1.5)
     cmd_height_range: tuple[float, float] = (0.15, 0.15)
     cmd_stand_prob: float = 0.15
+    cmd_straight_prob: float = 0.0
 
     # Terminations
     base_contact_force_threshold: float = 1.0
@@ -191,6 +196,21 @@ class WheelbipeWLVmcFlatEnvCfg(DirectRLEnvCfg):
     joint_pd_kp: float = 40.0
     joint_pd_kd: float = 1.5
 
+    # Step 4C extension switches (all disabled by default so Steps 1-3 remain bit-identical)
+    enable_terrain_curriculum: bool = False
+    curriculum_move_up_dist: float = 2.6
+    reset_yaw_random: bool = False
+    action_delay_max_steps: int = 0
+    obs_noise_enable: bool = False
+    obs_noise_ang_vel: float = 0.10
+    obs_noise_gravity: float = 0.03
+    obs_noise_theta: float = 0.02
+    obs_noise_dtheta: float = 0.50
+    obs_noise_l0: float = 0.005
+    obs_noise_dl0: float = 0.10
+    obs_noise_wheel_pos: float = 0.02
+    obs_noise_wheel_vel: float = 0.50
+
 
 @configclass
 class WheelbipeWLEstimatorFlatEnvCfg(WheelbipeWLVmcFlatEnvCfg):
@@ -239,3 +259,99 @@ class WheelbipeWLJointPDRoughEnvCfg(WheelbipeWLEstimatorRoughEnvCfg):
     """Paired joint-space PD control ablation (use_vmc=False) on identical RM rough terrains."""
 
     use_vmc: bool = False
+
+
+@configclass
+class WLHardEventCfg:
+    """Standard Sim2Real domain randomization events for WL Step 4C hard-terrain training."""
+
+    add_base_mass = EventTerm(
+        func=mdp.randomize_rigid_body_mass,
+        mode="startup",
+        params={
+            "asset_cfg": SceneEntityCfg("robot", body_names="base_link"),
+            "mass_distribution_params": (0.85, 1.25),
+            "operation": "scale",
+        },
+    )
+    add_limb_mass = EventTerm(
+        func=mdp.randomize_rigid_body_mass,
+        mode="startup",
+        params={
+            "asset_cfg": SceneEntityCfg("robot", body_names=[".*f[01]_Link", ".*_wheel_Link"]),
+            "mass_distribution_params": (0.90, 1.10),
+            "operation": "scale",
+        },
+    )
+    base_com = EventTerm(
+        func=mdp.randomize_rigid_body_com,
+        mode="startup",
+        params={
+            "asset_cfg": SceneEntityCfg("robot", body_names="base_link"),
+            "com_range": {"x": (-0.02, 0.02), "y": (-0.02, 0.02), "z": (-0.015, 0.015)},
+        },
+    )
+    wheel_friction = EventTerm(
+        func=mdp.randomize_rigid_body_material,
+        mode="startup",
+        params={
+            "asset_cfg": SceneEntityCfg("robot", body_names=".*_wheel_Link"),
+            "static_friction_range": (0.22, 1.40),
+            "dynamic_friction_range": (0.20, 1.25),
+            "restitution_range": (0.0, 0.10),
+            "num_buckets": 64,
+            "make_consistent": True,
+        },
+    )
+    push_robot = EventTerm(
+        func=mdp.push_by_setting_velocity,
+        mode="interval",
+        interval_range_s=(5.0, 8.0),
+        params={
+            "velocity_range": {"x": (-0.6, 0.6), "y": (-0.6, 0.6)},
+        },
+    )
+
+
+@configclass
+class WheelbipeWLVmcHardEnvCfg(WheelbipeWLEstimatorRoughEnvCfg):
+    """Step 4C flagship env: stairs/obstacles/steep-slope curriculum + Sim2Real DR + dynamic height."""
+
+    terrain: TerrainImporterCfg = TerrainImporterCfg(
+        prim_path="/World/ground",
+        terrain_type="generator",
+        terrain_generator=WL_RM_HARD_TERRAINS_CFG,
+        max_init_terrain_level=2,
+        collision_group=-1,
+        physics_material=sim_utils.RigidBodyMaterialCfg(
+            friction_combine_mode="multiply",
+            restitution_combine_mode="multiply",
+            static_friction=1.0,
+            dynamic_friction=1.0,
+            restitution=0.0,
+        ),
+        debug_vis=False,
+    )
+    events: WLHardEventCfg = WLHardEventCfg()
+    spawn_z_clearance: float = 0.04
+
+    # Stage-2 curriculum fine-tuning commands: preserve 4A distribution + 25% pure straight
+    cmd_lin_vel_x_range: tuple[float, float] = (-1.0, 1.0)
+    cmd_ang_vel_z_range: tuple[float, float] = (-1.5, 1.5)
+    cmd_height_range: tuple[float, float] = (0.15, 0.15)
+    cmd_stand_prob: float = 0.10
+    cmd_straight_prob: float = 0.25
+
+    # Relax asymmetric-leg & vertical-vel penalties so WL can independently suspend over stairs/boxes
+    rew_scale_leg_symmetry_theta: float = -1.0
+    rew_scale_leg_symmetry_l0: float = -4.0
+    rew_sigma_base_height: float = 0.004
+    rew_scale_base_height_sq: float = -20.0
+    rew_scale_lin_vel_z: float = -0.25
+
+    # Enable curriculum, random heading spawn, 0..20 ms action delay, and policy-only obs noise
+    enable_terrain_curriculum: bool = True
+    curriculum_move_up_dist: float = 2.6
+    reset_yaw_random: bool = True
+    action_delay_max_steps: int = 2
+    obs_noise_enable: bool = True
