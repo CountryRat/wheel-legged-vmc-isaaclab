@@ -88,3 +88,77 @@ WL_RM_ROUGH_TERRAINS_CFG = TerrainGeneratorCfg(
         "random_uniform_for_wl": WL_RANDOM_UNIFORM_SUBTERRAIN,
     },
 )
+
+
+# Step 4C: High-difficulty curriculum terrains sized for WL (wheel radius 0.0675 m, L0 in [0.10, 0.30] m):
+# - stairs_up_wl: upward pyramid stairs 2..8 cm (up to 1.19x wheel radius), 0.35 m tread
+# - stairs_down_wl: downward pyramid stairs 2..8 cm, 0.35 m tread
+# - discrete_obstacles_wl: asymmetric raised/recessed boxes 2..7.5 cm for independent L/R leg suspension
+# - steep_slope_wl: steeper RM ramps 5%..25% (~3..14 deg)
+# - rough_rubble_wl: stronger uneven ground +/-3.5 cm (7 cm peak-to-peak)
+WL_STAIRS_UP_SUBTERRAIN = terrain_gen.MeshInvertedPyramidStairsTerrainCfg(
+    proportion=0.20,
+    step_height_range=(0.02, 0.08),
+    step_width=0.35,
+    platform_width=2.0,
+    border_width=0.5,
+    holes=False,
+)
+
+WL_STAIRS_DOWN_SUBTERRAIN = terrain_gen.MeshPyramidStairsTerrainCfg(
+    proportion=0.20,
+    step_height_range=(0.02, 0.08),
+    step_width=0.35,
+    platform_width=2.0,
+    border_width=0.5,
+    holes=False,
+)
+
+WL_DISCRETE_OBSTACLES_SUBTERRAIN = terrain_gen.HfDiscreteObstaclesTerrainCfg(
+    proportion=0.20,
+    obstacle_height_mode="choice",
+    obstacle_width_range=(0.35, 1.0),
+    obstacle_height_range=(0.02, 0.075),
+    num_obstacles=24,
+    platform_width=1.8,
+    border_width=0.5,
+)
+
+WL_STEEP_SLOPE_SUBTERRAIN = terrain_gen.HfPyramidSlopedTerrainCfg(
+    proportion=0.20,
+    slope_range=(0.05, 0.25),
+    platform_width=1.8,
+    inverted=False,
+    border_width=0.5,
+)
+
+WL_ROUGH_RUBBLE_SUBTERRAIN = terrain_gen.HfRandomUniformTerrainCfg(
+    proportion=0.20,
+    noise_range=(-0.035, 0.035),
+    noise_step=0.005,
+    downsampled_scale=0.25,
+    border_width=0.5,
+)
+
+WL_RM_HARD_TERRAINS_CFG = TerrainGeneratorCfg(
+    seed=42,
+    curriculum=True,
+    size=(8.0, 8.0),
+    border_width=3.0,
+    border_height=0.0,
+    num_rows=10,  # 10 curriculum levels 0..9
+    num_cols=10,  # 5 terrain types x 2 cols = 10 cols
+    color_scheme="none",
+    horizontal_scale=0.05,
+    vertical_scale=0.005,
+    slope_threshold=0.75,
+    difficulty_range=(0.0, 1.0),
+    use_cache=False,
+    sub_terrains={
+        "stairs_up_wl": WL_STAIRS_UP_SUBTERRAIN,
+        "stairs_down_wl": WL_STAIRS_DOWN_SUBTERRAIN,
+        "discrete_obstacles_wl": WL_DISCRETE_OBSTACLES_SUBTERRAIN,
+        "steep_slope_wl": WL_STEEP_SLOPE_SUBTERRAIN,
+        "rough_rubble_wl": WL_ROUGH_RUBBLE_SUBTERRAIN,
+    },
+)

@@ -178,6 +178,51 @@ class WheelbipeWLEnv(DirectRLEnv):
             device=self.device,
         )
 
+        # Step 4C optional curriculum, action delay, and policy-only observation noise buffers
+        self._env_arange = torch.arange(self.num_envs, dtype=torch.long, device=self.device)
+        self._ep_expected_dist = torch.zeros(self.num_envs, dtype=torch.float32, device=self.device)
+        self._ep_max_dist = torch.zeros(self.num_envs, dtype=torch.float32, device=self.device)
+        self._action_delay_max: int = max(int(self.cfg.action_delay_max_steps), 0)
+        self._action_delay_buf = (
+            torch.zeros((self.num_envs, self._action_delay_max + 1, 6), dtype=torch.float32, device=self.device)
+            if self._action_delay_max > 0
+            else None
+        )
+        self._action_delay_steps = torch.zeros(self.num_envs, dtype=torch.long, device=self.device)
+        self._obs_noise_vec = torch.tensor(
+            [
+                self.cfg.obs_noise_ang_vel * self.cfg.obs_scale_ang_vel,
+                self.cfg.obs_noise_ang_vel * self.cfg.obs_scale_ang_vel,
+                self.cfg.obs_noise_ang_vel * self.cfg.obs_scale_ang_vel,
+                self.cfg.obs_noise_gravity,
+                self.cfg.obs_noise_gravity,
+                self.cfg.obs_noise_gravity,
+                0.0,
+                0.0,
+                0.0,
+                self.cfg.obs_noise_theta * self.cfg.obs_scale_theta,
+                self.cfg.obs_noise_theta * self.cfg.obs_scale_theta,
+                self.cfg.obs_noise_dtheta * self.cfg.obs_scale_dtheta,
+                self.cfg.obs_noise_dtheta * self.cfg.obs_scale_dtheta,
+                self.cfg.obs_noise_l0 * self.cfg.obs_scale_l0,
+                self.cfg.obs_noise_l0 * self.cfg.obs_scale_l0,
+                self.cfg.obs_noise_dl0 * self.cfg.obs_scale_dl0,
+                self.cfg.obs_noise_dl0 * self.cfg.obs_scale_dl0,
+                self.cfg.obs_noise_wheel_pos * self.cfg.obs_scale_wheel_pos,
+                self.cfg.obs_noise_wheel_pos * self.cfg.obs_scale_wheel_pos,
+                self.cfg.obs_noise_wheel_vel * self.cfg.obs_scale_wheel_vel,
+                self.cfg.obs_noise_wheel_vel * self.cfg.obs_scale_wheel_vel,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+                0.0,
+            ],
+            dtype=torch.float32,
+            device=self.device,
+        )
+
     def _setup_scene(self) -> None:
         self.robot = Articulation(self.cfg.robot_cfg)
         self.contact_sensor = ContactSensor(self.cfg.contact_sensor_cfg)
@@ -268,15 +313,20 @@ class WheelbipeWLEnv(DirectRLEnv):
             ),
             dim=-1,
         )
-        policy_obs = torch.nan_to_num(policy_obs, nan=0.0, posinf=0.0, neginf=0.0)
-        policy_obs = torch.clamp(policy_obs, min=-self.cfg.obs_clip, max=self.cfg.obs_clip)
+        policy_obs_clean = torch.nan_to_num(policy_obs, nan=0.0, posinf=0.0, neginf=0.0)
+        policy_obs_clean = torch.clamp(policy_obs_clean, min=-self.cfg.obs_clip, max=self.cfg.obs_clip)
+        if self.cfg.obs_noise_enable:
+            noise = (2.0 * torch.rand_like(policy_obs_clean) - 1.0) * self._obs_noise_vec
+            policy_obs = torch.clamp(policy_obs_clean + noise, min=-self.cfg.obs_clip, max=self.cfg.obs_clip)
+        else:
+            policy_obs = policy_obs_clean
 
         if not self._use_estimator_obs:
             return policy_obs, policy_obs
 
         lin_vel_b = torch.nan_to_num(self.robot.data.root_lin_vel_b, nan=0.0, posinf=0.0, neginf=0.0)
         height_scan, _ = self._get_height_scan_and_ground_z()
-        critic_obs = torch.cat((policy_obs, lin_vel_b, height_scan), dim=-1)
+        critic_obs = torch.cat((policy_obs_clean, lin_vel_b, height_scan), dim=-1)
         critic_obs = torch.nan_to_num(critic_obs, nan=0.0, posinf=0.0, neginf=0.0)
         critic_obs = torch.clamp(critic_obs, min=-self.cfg.obs_clip, max=self.cfg.obs_clip)
         return policy_obs, critic_obs
@@ -300,6 +350,12 @@ class WheelbipeWLEnv(DirectRLEnv):
             stand_mask = torch.rand(n, device=self.device) < self.cfg.cmd_stand_prob
             vx = torch.where(stand_mask, torch.zeros_like(vx), vx)
             wz = torch.where(stand_mask, torch.zeros_like(wz), wz)
+            if self.cfg.cmd_straight_prob > 0.0:
+                straight_mask = (~stand_mask) & (torch.rand(n, device=self.device) < self.cfg.cmd_straight_prob)
+                wz = torch.where(straight_mask, torch.zeros_like(wz), wz)
+                small_vx = straight_mask & (vx.abs() < 0.25)
+                vx_sign = torch.where(vx >= 0.0, torch.ones_like(vx), -torch.ones_like(vx))
+                vx = torch.where(small_vx, vx_sign * 0.4, vx)
 
             self.commands[env_ids, 0] = vx
             self.commands[env_ids, 1] = wz
@@ -322,11 +378,25 @@ class WheelbipeWLEnv(DirectRLEnv):
             if resample_ids.numel() > 0:
                 self._resample_commands(resample_ids)
 
+        # Accumulate expected linear travel distance and max radial excursion for terrain curriculum
+        if self.cfg.enable_terrain_curriculum:
+            self._ep_expected_dist += torch.abs(self.commands[:, 0]) * self.step_dt
+            cur_dist = torch.linalg.norm(
+                self.robot.data.root_pos_w[:, :2] - self.terrain.env_origins[:, :2], dim=-1
+            )
+            self._ep_max_dist = torch.maximum(self._ep_max_dist, cur_dist)
+
         # Save previous executed action before overwriting with new clipped action
         self._prev_actions.copy_(self._actions)
         raw = torch.nan_to_num(actions, nan=0.0, posinf=0.0, neginf=0.0)
-        self._raw_actions.copy_(raw)
-        clipped = torch.clamp(raw, min=-self.cfg.action_clip, max=self.cfg.action_clip)
+        if self._action_delay_buf is not None:
+            self._action_delay_buf[:, 1:, :] = self._action_delay_buf[:, :-1, :].clone()
+            self._action_delay_buf[:, 0, :] = raw
+            raw_exec = self._action_delay_buf[self._env_arange, self._action_delay_steps, :]
+        else:
+            raw_exec = raw
+        self._raw_actions.copy_(raw_exec)
+        clipped = torch.clamp(raw_exec, min=-self.cfg.action_clip, max=self.cfg.action_clip)
         self._actions.copy_(clipped)
 
         # Wheel velocity reference is identical for both VMC and Joint-PD modes
@@ -656,6 +726,30 @@ class WheelbipeWLEnv(DirectRLEnv):
                 miss_rate = float(torch.mean(self._last_ray_miss_rate[env_ids]).item())
                 log["Diagnostics/ray_miss_rate"] = miss_rate
                 log["Diagnostics/ray_valid_rate"] = 1.0 - miss_rate
+
+            # Optional terrain difficulty curriculum (must run before super()._reset_idx clears episode_length_buf)
+            if self.cfg.enable_terrain_curriculum and getattr(self.terrain, "terrain_origins", None) is not None:
+                ep_len = self.episode_length_buf[env_ids]
+                active_mask = ep_len > 0
+                if bool(active_mask.any().item()):
+                    cur_dist = torch.linalg.norm(
+                        self.robot.data.root_pos_w[env_ids, :2] - self.terrain.env_origins[env_ids, :2], dim=-1
+                    )
+                    max_dist = torch.maximum(self._ep_max_dist[env_ids], cur_dist)
+                    move_up = (
+                        active_mask
+                        & (max_dist > self.cfg.curriculum_move_up_dist)
+                        & (~self.reset_terminated[env_ids])
+                    )
+                    move_down = (
+                        active_mask
+                        & (~move_up)
+                        & (self.reset_terminated[env_ids] & (ep_len < int(0.7 * self.max_episode_length)))
+                    )
+                    self.terrain.update_env_origins(env_ids, move_up, move_down)
+                log["Curriculum/terrain_level"] = float(self.terrain.terrain_levels.float().mean().item())
+                log["Curriculum/terrain_level_max"] = float(self.terrain.terrain_levels.float().max().item())
+
             self.extras["log"] = log
 
         super()._reset_idx(env_ids)
@@ -667,6 +761,13 @@ class WheelbipeWLEnv(DirectRLEnv):
         default_root = self.robot.data.default_root_state[env_ids].clone()
         default_root[:, :3] += self.terrain.env_origins[env_ids]
         default_root[:, 2] += float(self.cfg.spawn_z_clearance)
+        if self.cfg.reset_yaw_random:
+            rand_yaw = torch.empty(env_ids.numel(), device=self.device).uniform_(-3.14159265, 3.14159265)
+            half_yaw = 0.5 * rand_yaw
+            default_root[:, 3] = torch.cos(half_yaw)
+            default_root[:, 4] = 0.0
+            default_root[:, 5] = 0.0
+            default_root[:, 6] = torch.sin(half_yaw)
         self.robot.write_root_pose_to_sim(default_root[:, :7], env_ids)
         self.robot.write_root_velocity_to_sim(default_root[:, 7:], env_ids)
 
@@ -679,6 +780,13 @@ class WheelbipeWLEnv(DirectRLEnv):
         self._actions[env_ids] = 0.0
         self._prev_actions[env_ids] = 0.0
         self._raw_actions[env_ids] = 0.0
+        self._ep_expected_dist[env_ids] = 0.0
+        self._ep_max_dist[env_ids] = 0.0
+        if self._action_delay_buf is not None:
+            self._action_delay_buf[env_ids] = 0.0
+            self._action_delay_steps[env_ids] = torch.randint(
+                0, self._action_delay_max + 1, (env_ids.numel(),), device=self.device
+            )
         self._theta_ref[env_ids] = 0.0
         self._l0_ref[env_ids] = self.cfg.l0_offset
         self._wheel_vel_ref[env_ids] = 0.0
@@ -719,6 +827,11 @@ class WheelbipeWLEnv(DirectRLEnv):
         self._actions[env_ids] = 0.0
         self._prev_actions[env_ids] = 0.0
         self._raw_actions[env_ids] = 0.0
+        self._ep_expected_dist[env_ids] = 0.0
+        self._ep_max_dist[env_ids] = 0.0
+        if self._action_delay_buf is not None:
+            self._action_delay_buf[env_ids] = 0.0
+            self._action_delay_steps[env_ids] = 0
         self._theta_ref[env_ids] = 0.0
         self._l0_ref[env_ids] = self.cfg.l0_offset
         self._wheel_vel_ref[env_ids] = 0.0
