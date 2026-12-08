@@ -1,344 +1,128 @@
-# wheeled-legged_RL
+# Wheel-Legged VMC RL in Isaac Lab
 
-26 赛季轮腿步兵强化学习训练仓库。基于 **Isaac Sim + Isaac Lab + RSL-RL** 的轮腿（wheelbipe）机器人强化学习训练代码。
+面向 **6-DoF 轮足机器人 (`wl`)** 的强化学习训练与算法验证仓库。基于 **Isaac Sim 5.1 + Isaac Lab 0.47.2 + RSL-RL** 构建 200 Hz 虚拟模型控制（VMC）与 100 Hz 策略闭环，完成上游 VMC 雅可比符号纠偏、DreamWaQ PPO 潜变量重采样 bug 定位与修复、单变量低摩擦域随机化补强，并与独立 MuJoCo + ONNX Runtime Sim2Sim 仓 [wheelbipe_ros2_sim2sim](https://github.com/CountryRat/wheelbipe_ros2_sim2sim) 形成端到端跨引擎验证闭环。
 
-包含：
+![MuJoCo Dual-View Comparison Showcase](docs/assets/step4_final_showcase_preview.jpg)
 
-- **任务**：Wheelbipe V14 系列平地 / 粗糙地形任务（含 Play 配置）
-- **算法**：普通 PPO、[DreamWaQ](https://github.com/Manaro-Alpha/DreamWaQ)、HIMLoco（HIM）、NP3O（BarlowTwins）
-- **状态机**：腾空-落地状态机（airborne / jump_takeoff / step_up / stair）、小陀螺平移模式
-- **脚本**：训练、play（键盘控制 / 实时可视化 / 速度轨迹录制）、环境列表
-- **预训练模型**：`pretrained/` 下的示例权重
+---
 
-## Features
+## 前置环境与支持范围（实测）
 
-本软件面向轮腿（wheelbipe）机器人的强化学习训练与部署，主要功能：
-
-- **多任务训练**：Wheelbipe V14 系列平地 / 粗糙地形训练与 Play 任务（见 [Available Tasks](#available-tasks)）。
-- **多种 RL 算法**：内置 PPO、DreamWaQ（隐式地形想象）、HIMLoco（历史轨迹估计）、NP3O（BarlowTwins + 安全约束）。
-- **状态机**：腾空-落地状态机（airborne / jump_takeoff / step_up / stair）与小陀螺平移模式。
-- **训练 / 推理脚本**：一键训练（`train.py`）、键盘控制 play（`play.py --keyboard`）、实时可视化（`--plot`）。
-- **效果分析**：速度 / reward 轨迹录制，导出 CSV 与交互式 HTML。
-- **部署导出**：策略导出为 TorchScript（`.pt`）/ ONNX，便于实机部署。
-- **预训练模型**：`pretrained/` 下提供示例权重。
-
-## Environment & Dependencies
-
-### 软件环境
-
-| 环境 | 版本 |
+| 项目 | 实测配置 |
 | --- | --- |
-| Ubuntu 22.04 | Isaac Sim 4.5 / Isaac Lab 2.1.0 |
-| Ubuntu 24.04 | Isaac Sim 5.1 / Isaac Lab 2.3.x |
-| Python | 3.11 |
-| PyTorch | 2.7.0+cu128 |
-| CUDA | 12.8 |
+| 操作系统 | Ubuntu 22.04 x86_64 |
+| GPU / 驱动 | NVIDIA RTX 5070 Ti（12 GB），Driver `580.196.07`（595 驱动在 Isaac Sim 5.1 GUI 下存在兼容问题） |
+| Python / PyTorch | Python `3.11` / PyTorch `2.7.0+cu128`（CUDA 12.8） |
+| 仿真与 RL 框架 | Isaac Sim `5.1.0` / Isaac Lab `0.47.2` / `rsl-rl-lib 3.0.1` |
+| 跨引擎验证 | MuJoCo `3.5.0` / ONNX Runtime `1.20.0`（见配套 [Sim2Sim 仓](https://github.com/CountryRat/wheelbipe_ros2_sim2sim)） |
+| 策略与控制合同 | 27D 本体观测 / 135D 5 帧历史 / 65D 特权 critic → 6D 动作（100 Hz 策略 + 200 Hz VMC/Joint-PD） |
 
-### 硬件环境（实测）
+---
 
-| 硬件 | 规格 |
-| --- | --- |
-| GPU | NVIDIA GeForce RTX 5070 Ti（16 GB 显存） |
-| CPU | AMD Ryzen 5 9600X |
-
-> 最低要求：支持 CUDA 的 NVIDIA GPU（≥ 8 GB 显存）。
-
-### 依赖仓库
-
-- [Isaac Lab](https://github.com/isaac-sim/IsaacLab)
-- [RSL-RL](https://github.com/leggedrobotics/rsl_rl)
-- 本仓库 `source/agent_world`、`source/agent_tasks`、`source/agent_rl`（可编辑安装）
-
-## Installations
-
-### 1. Isaac Sim
-
-- [Workstation Installation](https://docs.isaacsim.omniverse.nvidia.com/5.1.0/installation/install_workstation.html)（推荐）
-
-### 2. Isaac Lab
-
-- [Installation using Isaac Sim Pre-built Binaries](https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/binaries_installation.html)
-
-建议先浏览 Isaac Lab 官方教程。
-
-### 3. Repo Installation
-
-建议在 conda 环境中安装，运行仓库脚本 / 导入模块 / 排查依赖前先 `conda activate <env>`。
-
-```bash
-python -m pip install -e source/agent_world -i https://pypi.tuna.tsinghua.edu.cn/simple
-python -m pip install -e source/agent_tasks -i https://pypi.tuna.tsinghua.edu.cn/simple
-python -m pip install -e source/agent_rl -i https://pypi.tuna.tsinghua.edu.cn/simple
-```
-
-> **注意**：`env.py` 内部会 `import scripts.utils.velocity_trace_html`，因此请在**仓库根目录**下运行脚本（或把仓库根目录加入 `PYTHONPATH`），否则会报 `ModuleNotFoundError: No module named 'scripts'`。
-
-## Usage
-
-### List RL tasks
-
-```bash
-python scripts/list_envs.py
-```
-
-### Environment visualisation
-
-```bash
-python scripts/view_robot.py --task=<task_name> --num_envs=1 --device=cpu
-
-# V14 rough play 可视化
-python scripts/view_robot.py --task=Robotics-Wheelbipe-V14-Rough-Play-v0 --num_envs=1
-```
-
-### Train
-
-```bash
-python scripts/rsl_rl/train.py --task=<task_name> --num_envs=4096 --max_iterations=20000 --device=cuda:0 --headless
-```
-
-### Play
-
-```bash
-# 基础模式
-python scripts/rsl_rl/play.py --task=<task_name> --num_envs=16 --checkpoint=<model_path>
-
-# 键盘控制（W/S/A/D 控制，Z/X 调高度，Q 触发跳跃）
-python scripts/rsl_rl/play.py --task=<task_name> --num_envs=1 --checkpoint=<model_path> --keyboard
-
-# 实时数据可视化（需要 matplotlib）
-python scripts/rsl_rl/play.py --task=<task_name> --num_envs=1 --checkpoint=<model_path> --keyboard --plot
-
-# V14 rough play 推荐查看命令
-python scripts/rsl_rl/play.py --task=Robotics-Wheelbipe-V14-Rough-Play-v0 --num_envs=1 --checkpoint=<model_path> --keyboard
-```
-
-### Record V14 rough speed/reward curves
-
-`WheelbipeV14RoughEnvCfg_v1_Play` 中已启用 `velocity_trace_cfg`，会在 play 时自动选择指定地形中的一个 agent，记录速度、高度和当前配置下的 reward contribution，并导出 CSV 与交互式 HTML。
-
-```bash
-# 录制 10s 速度轨迹；环境步长为 0.02s，因此 10s 对应 --max_steps=500
-python scripts/rsl_rl/play.py \
-  --task=Robotics-Wheelbipe-V14-Rough-Play-v1 \
-  --num_envs=64 \
-  --checkpoint=<model_path> \
-  --device=cuda:0 \
-  --headless \
-  --max_steps=500
-```
-
-输出文件默认在 `logs/debug/` 下，文件名自动带时间戳和 pid：
-
-```text
-logs/debug/rough_v1_play_velocity_trace_<timestamp>_pid<pid>.csv
-logs/debug/rough_v1_play_velocity_trace_<timestamp>_pid<pid>.html
-```
-
-记录列包括：
-
-- 基础信息：`sim_time_s`、`episode_time_s`、`env_id`、`terrain`、`airborne`
-- 速度：`cmd_x/cmd_y/cmd_yaw`、`vel_x_b/vel_y_b/yaw_rate_b`
-- 高度：`height_cmd`、`height_obs`、`height_relative`、`height_reward_ref`
-- reward：`reward_total` 和所有 `reward_<term>` 列
-
-HTML 会把速度/角速度、高度和 reward heatmap 分成三块展示；鼠标 hover 联动所有图表。也可以从 CSV 离线重新导出：
-
-```bash
-python scripts/utils/export_velocity_trace_html.py \
-  logs/debug/rough_v1_play_velocity_trace_<timestamp>_pid<pid>.csv
-```
-
-高度观测可选裁剪，默认关闭，配置项为 `height_obs_clip_enabled` 和 `height_obs_clip_range`。更多实现说明见 `scripts/utils/velocity_trace_html.py` 与 `WheelbipeV14RoughEnvCfg_v1_Play.velocity_trace_cfg`。
-
-## Available Tasks
-
-| 任务 | 说明 |
-| --- | --- |
-| `Robotics-Wheelbipe-V14-Flat-v0` | 平地 PPO |
-| `Robotics-Wheelbipe-V14-Flat-v1` | 平地 PPO + 落地预训练 |
-| `Robotics-Wheelbipe-V14-Flat-v2` | 平地 PPO + 小陀螺平移 |
-| `Robotics-Wheelbipe-V14-Flat-Play-v0` | 平地 PPO Play |
-| `Robotics-Wheelbipe-V14-Flat-Play-v2` | 平地 PPO + 小陀螺平移 Play |
-| `Robotics-Wheelbipe-V14-Rough-v0` | 粗糙地形 PPO + 小陀螺 |
-| `Robotics-Wheelbipe-V14-Rough-v1` | 粗糙地形 PPO + 跑场 |
-| `Robotics-Wheelbipe-V14-Rough-Play-v0` | 粗糙地形 PPO + 小陀螺 Play |
-| `Robotics-Wheelbipe-V14-Rough-Play-v1` | 粗糙地形 PPO + 跑场 Play |
-| `Robotics-Wheelbipe-V14-Flat-DreamWaQ-v0` | 平地 DreamWaQ |
-| `Robotics-Wheelbipe-V14-Flat-DreamWaQ-Play-v0` | 平地 DreamWaQ Play |
-| `Robotics-Wheelbipe-V14-Flat-HIM-v0` | 平地 HIMLoco（HIM） |
-| `Robotics-Wheelbipe-V14-Flat-HIM-Play-v0` | 平地 HIMLoco Play |
-| `Robotics-Wheelbipe-V14-Flat-NP3OBarlow-v0` | 平地 NP3O（BarlowTwins） |
-| `Robotics-Wheelbipe-V14-Flat-NP3OBarlow-Play-v0` | 平地 NP3O Play |
-
-## Algorithms
-
-- **PPO**（common）：`source/agent_rl/agent_rl/rsl_rl/`
-- **DreamWaQ**：`algorithms/ppo_dreamwaq.py` + `modules/actor_critic_dreamwaq.py` + `runners/on_policy_runner_dreamwaq.py`
-- **HIMLoco（HIM）**：`algorithms/ppo_him.py` + `modules/actor_critic_him.py` + `modules/him_estimator.py`
-- **NP3O（BarlowTwins）**：`algorithms/np3o.py` + `modules/actor_critic_balowtwins.py`
-
-## State Machines
-
-位于 `source/agent_tasks/agent_tasks/direct/wheelbipe/state_machines/`，由 `manager/mdp/state_machine/` 驱动：
-
-- **腾空-落地状态机**：`airborne.py` / `jump_takeoff.py` / `step_up.py` / `stair.py`
-- **小陀螺平移模式**：平移状态下保持自旋、移动稳定
-
-## Pretrained Examples
-
-`pretrained/` 下提供示例权重（模型文件为 `.pt`，用 `torch.load` 可查看结构）。26 赛季机器人的预训练模型位于 `pretrained/26_infantry/`：
-
-```bash
-# 平地示例
-python scripts/rsl_rl/play.py --task=Robotics-Wheelbipe-V14-Flat-Play-v0 --num_envs=1 --checkpoint=./pretrained/26_infantry/flat_and_rotation/<model>.pt --keyboard
-
-# V14 rough play 查看
-python scripts/view_robot.py --task=Robotics-Wheelbipe-V14-Rough-Play-v0 --num_envs=1
-```
-
-## Project Structure
-
-```
-wheeled-legged_RL/
-├── source/
-│   ├── agent_world/                 # 机器人资产、地形、执行器
-│   │   └── agent_world/
-│   │       ├── actuators/           # 执行器（M3508、差速、学习速度）
-│   │       ├── assets/              # 机器人描述（wheelbipe V13 / V14 / 25_v3）
-│   │       └── terrains/            # 地形生成（高度场）
-│   ├── agent_tasks/                 # 环境与任务定义
-│   │   └── agent_tasks/
-│   │       ├── direct/wheelbipe/    # wheelbipe 任务
-│   │       │   ├── agents/          # RSL-RL PPO 配置
-│   │       │   ├── state_machines/  # 状态机（airborne / jump / step_up / stair）
-│   │       │   └── wheelbipe_V14/   # V14 任务（env / env_cfg / cfg_utils）
-│   │       └── manager/mdp/         # 观测 / 奖励 / 事件 + 状态机 + 地形管理器
-│   └── agent_rl/                    # RL 算法与 runner
-│       └── agent_rl/rsl_rl/
-│           ├── algorithms/          # PPO / DreamWaQ / HIM / NP3O
-│           ├── modules/             # actor-critic、估计器、VQ-VAE、policy
-│           ├── runners/             # on-policy runner（含各算法变体）
-│           ├── storage/             # rollout 存储
-│           └── env/                 # 向量化环境封装
-├── scripts/                         # 训练 / play / 可视化脚本
-│   ├── rsl_rl/                      # train.py / play.py / cli_args / keyboard_controller
-│   └── utils/                       # 速度轨迹可视化、实时绘图
-├── pretrained/                      # 预训练模型权重
-├── logs/                            # 训练日志、checkpoint、导出模型
-├── THIRD_PARTY_NOTICES.md           # 第三方代码许可声明
-└── LICENSE                          # MIT 许可证
-```
-
-| 目录 / 文件 | 用途 |
-| --- | --- |
-| `source/agent_world` | 机器人资产、地形生成器、执行器（Isaac Lab 世界层） |
-| `source/agent_tasks` | 环境与任务定义、奖励函数、状态机、地形管理器 |
-| `source/agent_rl` | RL 算法（PPO / DreamWaQ / HIM / NP3O）、runner、网络模块 |
-| `scripts/rsl_rl/` | 训练与 play 入口脚本 |
-| `scripts/utils/` | 速度轨迹可视化、实时绘图 |
-| `pretrained/` | 预训练模型与参数 |
-| `logs/` | 训练日志、checkpoint、导出的策略 |
-
-## System Architecture & Data Flow
-
-### 软硬件系统框图
-
-```mermaid
-flowchart TB
-    subgraph HW["机器人硬件"]
-        ACT["轮 / 腿执行器"]
-        SENS["IMU / 编码器"]
-        CTRL["控制器 / 上位机"]
-    end
-
-    subgraph TRAIN["仿真训练"]
-        SIM["Isaac Sim"] --> ENV["Isaac Lab 环境（agent_tasks）"]
-        ENV <--> ALG["RL 算法（agent_rl）"]
-        ALG --> CKPT["策略权重（.pt）"]
-    end
-
-    subgraph DEPLOY["实机部署"]
-        CKPT --> INF["推理（.pt / .onnx）"]
-        INF --> CTRL
-        CTRL --> ACT
-        SENS --> CTRL
-    end
-```
-
-### 训练数据流
+## 核心工程架构
 
 ```mermaid
 flowchart LR
-    OBS["观测 obs"] --> POL["策略网络 policy"]
-    POL --> A["动作 action"]
-    A --> E["环境 / 机器人"]
-    E --> R["奖励 reward"]
-    R --> BUF["Rollout 存储"]
-    BUF --> UPD["PPO 更新"]
-    UPD --> POL
+    A[27D 本体观测 × 5 帧历史<br/>135D policy_hist] --> B[CENet / HIM Estimator<br/>速度 + 16D 隐变量估计]
+    B --> C[Actor MLP<br/>100 Hz 6D 虚拟腿/轮目标]
+    C --> D[200 Hz 修正解析 VMC<br/>J^T 映射 + 力矩限幅]
+    D --> E[Isaac Lab PhysX / MuJoCo]
+    E -->|65D 特权状态 + 7×5 高度图| F[Asymmetric Critic<br/>仅训练期使用]
 ```
 
-## Software Architecture
+### 核心代码模块
 
-```mermaid
-flowchart TB
-    subgraph APP["应用层"]
-        TRAIN["train.py"]
-        PLAY["play.py"]
-    end
-    subgraph ALG2["算法层"]
-        PPO["PPO / DreamWaQ / HIM / NP3O"]
-        RUN["OnPolicyRunner"]
-        MOD["actor-critic / 估计器"]
-    end
-    subgraph ENV3["环境层"]
-        TASK["agent_tasks：任务 / 状态机"]
-        WORLD["agent_world：资产 / 地形 / 执行器"]
-    end
-    subgraph BASE["基础设施层"]
-        ISL["Isaac Lab"]
-        ISS["Isaac Sim"]
-    end
-    TRAIN --> PPO
-    PLAY --> RUN
-    PPO --> RUN
-    RUN --> MOD
-    RUN --> TASK
-    TASK --> WORLD
-    WORLD --> ISL
-    ISL --> ISS
+| 模块路径 | 核心职责与改动 |
+| --- | --- |
+| `source/agent_world/.../assets/wheelbipe_wl.py` | 6-DoF WL 机器人资产与连续轮关节 URDF 封装 |
+| `source/agent_tasks/.../wheelbipe_wl/vmc.py` | 批处理 200 Hz VMC 运动学与**修正解析雅可比**（修复上游 `-t12` 首连杆符号错误，4096 姿态中心差分误差 `1.24e-9`） |
+| `source/agent_tasks/.../wheelbipe_wl/env.py` & `env_cfg.py` | `DirectRLEnv` 闭环、VMC / Joint-PD 切换、5 帧历史、特权高度图、课程地形与域随机化开关 |
+| `source/agent_tasks/.../wheelbipe_wl/terrains_cfg.py` | 粗糙缓坡/碎石地形与高难课程地形（台阶/离散障碍/陡坡）配置 |
+| `source/agent_rl/.../algorithms/ppo_dreamwaq.py` | **核心修复**：`reuse_rollout_latent=True` 复用 rollout 缓存潜变量，消除 PPO 概率比畸变与 LR 锁死；跳过全 done minibatch 的 VAE 更新 |
+| `source/agent_rl/.../modules/him_estimator.py` | 可配置 `vel_slice` / `next_obs_slice`，修复 WL 观测切片错位且保持原版 V14 兼容 |
+| `scripts/utils/check_wl_step2.py` | VMC、HIM 切片、DreamWaQ 全 done 批次及**冻结权重 `ratio ≡ 1` 回归单测** |
+
+---
+
+## 核心技术成果与量化结果
+
+> 下表闭环指标均在独立 **MuJoCo 3.5.0 + ONNX Runtime 1.20.0**（200 Hz 物理 / 100 Hz 策略）下测得；Isaac Lab ↔ MuJoCo 160 帧离线对齐误差：质量 `2.69e-7 kg`、轮位 `1.01e-6 m`、共享 Warp hfield `3.92e-7 m`、200 Hz VMC 力矩 `1.91e-5 Nm`。
+
+### 1. DreamWaQ PPO 潜变量重采样修复（同 `seed=42`、800 轮、`kl_weight=1.0`、零 DR）
+
+原版 `PPODreamWaq.update()` 在更新期对 VAE 潜变量重新采样，导致冻结权重零更新下仍有 `ratio_std = 0.113`、`6.25%` 触发 clip、`kl_mean = 6.12e-3`（高于自适应 LR 回升阈值 `5e-3`），学习率在 `85.1%` 的迭代中被锁死于 `1e-5`。复用 rollout 缓存的 `actor_code` 后：
+
+| 指标 | 修复前 (`DreamWaQ_orig`) | **修复后 (`DreamWaQ_fix`)** | `HIM+VMC`（对照） |
+| --- | --- | --- | --- |
+| 冻结权重零更新 `ratio_std` / `clip%` / `kl_mean` | `0.113` / `6.25%` / `6.12e-3` | **`0.000` / `0.00%` / `6.01e-5`** | — |
+| 训练 LR 锁死 `@1e-5` 占比 / 最终 `mean_reward` | `85.1%` / `82.19` | **`16.6%` / `153.04 (+86.2%)`** | `57.4%` / `124.75` |
+| 12 组共享粗糙地形直行净位移 `dx`（目标 `5.0 m`） | `-0.15 m`（原地画圈 `+275°`） | **`+5.02 m`** | `+3.11 m` |
+| 全程最大横向偏离 `max\|dy\|` / 航向误差 `\|yaw\|` | `0.51 m` / `85.1°` | **`0.10 m` / `1.7°`** | `1.44 m` / `47.8°` |
+| `vx_RMSE` / `wz_RMSE` | `0.383 m/s` / `0.875 rad/s` | **`0.059 m/s` / `0.018 rad/s`** | `0.162 m/s` / `0.126 rad/s` |
+| `+50 N` / `-50 N` / `+70 N` 侧推存活（零推扰训练） | `0/3` / `0/3` / `0/3` | **`3/3` / `3/3` / `3/3`**（恢复 `0.02–0.26 s`） | `3/3` / `3/3` / `3/3` |
+
+![DreamWaQ Latent-Reuse Fix Ablation](docs/assets/step4a_dreamwaq_ablation.png)
+
+### 2. 单变量轮地摩擦 DR 补强（`μ ∈ [0.22, 1.40]`，热启微调 +500 轮）
+
+极端压测锁定 `DreamWaQ_fix` 的可控失败基线为低摩擦冰面（`μ = 0.20 / 0.25` 在 `0.5 s` 打滑摔倒）。仅叠加单变量轮地摩擦 DR 微调 500 轮（4.5 分钟）后，全项回归结果如下：
+
+| 测试工况（MuJoCo，`10 s` / 障碍 `7 s`） | `DreamWaQ_fix`（零 DR） | **`DreamWaQ_FricDR`（单加摩擦 DR）** |
+| --- | --- | --- |
+| 未见极限冰面 `μ = 0.20` / 冰面 `μ = 0.25` / 湿滑 `μ = 0.30` | `0/3 (0.50 s)` / `0/3 (0.57 s)` / `2/3 (4.70 s)` | **`3/3 (+5.23 m)` / `3/3 (+5.30 m)` / `3/3 (+5.32 m)`** |
+| 平地站立 `h_RMSE` / 12 组缓坡 `h_RMSE` | `6.9 mm` / `12.2 mm` | **`2.5 mm` / `9.2 mm`**（`dx=+5.28 m`, `max\|dy\|=0.36 m`） |
+| 极端侧推 `±80 N / +100 N / +120 N` | 全部 `3/3`（恢复 `0.13–0.28 s`） | **全部 `3/3`**（恢复 `0.00–0.43 s`） |
+| 极端延迟 `20 ms / 30 ms` | `3/3` / `3/3`（`30 ms` `vx=0.202`） | **`3/3` / `3/3`**（`30 ms` **`vx=0.120`**） |
+| 未见高难地形（下台阶 / `±6.5 cm` 离散方块 / `20%` 陡坡 / `11 cm` 碎石） | 全过（`dx = +3.45..+3.84 m`） | **全过**（`dx = +3.59..+3.96 m`） |
+
+![Single-Variable Friction DR Summary](docs/assets/step4d_friction_dr_summary.png)
+
+> **VMC vs Joint-PD 消融结论**：同地形同预算下，`HIM+JointPD` 因膝关节持续打满限幅呈“踩高跷”过伸（`h_bias = +14.4 cm`，腿部力矩抖动为 VMC 的 `2.8×`，`10 ms` 延迟下偏航误差放大 `+117%`），验证了 VMC 在姿态高度控制与抗延迟上的优势。
+
+---
+
+## 快速开始
+
+### 1. 安装依赖
+
+先安装 [Isaac Sim 5.1](https://docs.isaacsim.omniverse.nvidia.com/5.1.0/installation/install_workstation.html) 与 [Isaac Lab](https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/binaries_installation.html)，然后在对应的 Python 3.11 环境中通过 `requirements.txt` 一键安装本地包：
+
+```bash
+conda activate isaaclab
+pip install -r requirements.txt
 ```
 
-## RoadMap
+### 2. 运行核心单元测试（无需图形界面）
 
-- [ ] Sim2Real 实机部署与调参（域随机化、系统辨识）
-- [ ] 支持更多地形与任务（斜坡、楼梯、复杂粗糙地形）
-- [ ] 更多 RL 算法与基线（PPO 变体、RMA 等）
-- [ ] 训练性能优化（多 GPU、混合精度）
-- [ ] 自动化评测与报告（定量指标、可视化）
-- [ ] 文档与教程完善（原理详解、视频演示）
-
-## Citation
-
-If you find this project useful in your research, please consider citing:
-
-```
-@software{wheeled_legged_rl2026,
-  author = {Zhang, Zhirui and Cui, Yu},
-  title = {wheeled-legged_RL: Reinforcement Learning for Wheeled-legged Robots},
-  url = {https://github.com/scutrobotlab/wheeled-legged_RL},
-  year = {2026}
-}
+```bash
+# 验证 VMC 雅可比、HIM 切片、DreamWaQ 全 done 跳过及冻结权重 PPO ratio=1 一致性
+python scripts/utils/check_wl_step2.py --mode check_alg --headless
 ```
 
-## Acknowledgements
+### 3. 训练与微调命令
 
-This project uses or derives from the following open-source projects. We are grateful to their authors. License terms of third-party code are listed in [THIRD_PARTY_NOTICES.md](./THIRD_PARTY_NOTICES.md).
+```bash
+# 基础训练：修复版 DreamWaQ + VMC（粗糙地形，800 轮）
+python scripts/rsl_rl/train.py \
+  --task Robotics-Wheelbipe-WL-VMC-Rough-DreamWaQ-v0 \
+  --num_envs 1024 --max_iterations 800 --seed 42 --headless
 
-- [Isaac Sim](https://developer.nvidia.com/isaac-sim)
-- [Isaac Lab](https://github.com/isaac-sim/IsaacLab)
-- [rsl_rl](https://github.com/leggedrobotics/rsl_rl)
-- [legged_gym](https://github.com/leggedrobotics/legged_gym)
-- [HIMLoco](https://github.com/InternRobotics/HIMLoco)
-- [DreamWaQ](https://github.com/Manaro-Alpha/DreamWaQ)
-- [ddt_rl_isaacgym](https://github.com/DDTRobot/ddt_rl_isaacgym)
+# 鲁棒性微调：从基础权重热启单变量轮地摩擦 DR（500 轮）
+python scripts/rsl_rl/train.py \
+  --task Robotics-Wheelbipe-WL-VMC-Rough-FrictionDR-DreamWaQ-v0 \
+  --num_envs 1024 --max_iterations 500 --seed 42 --headless \
+  --checkpoint logs/rsl_rl/wheelbipe_wl_vmc_rough_dreamwaq/<run_dir>/model_799.pt
+
+# 其他已注册 WL 任务：
+# - Robotics-Wheelbipe-WL-VMC-Flat-v0          (平地 VMC + 标准 PPO 基线)
+# - Robotics-Wheelbipe-WL-VMC-Rough-HIM-v0     (粗糙地形 VMC + HIMLoco 对照)
+# - Robotics-Wheelbipe-WL-JointPD-Rough-HIM-v0 (粗糙地形 Joint-PD 消融对照)
+# - Robotics-Wheelbipe-WL-VMC-Hard-DreamWaQ-v0 (高难课程地形 + 全套 DR 实验框架)
+```
+
+---
+
+## 已知边界与致谢
+
+- **已知边界**：当前消融均为单训练 seed（`seed=42`，辅以冻结权重确定性机制复现）；当前任务面向贴地巡航与抗扰，未设计主动起跳指令与腾空奖励，因此高于 `~0.6 × 轮半径 (6.75 cm)` 的垂直立面台阶超出纯轮式滚动几何极限。
+- **致谢与开源许可**：本仓库基于 [SCUTRobotLab/wheeled-legged_RL](https://github.com/scutrobotlab/wheeled-legged_RL)（MIT）扩展，机器人模型与 VMC 源自 [clearlab-sustech/Wheel-Legged-Gym](https://github.com/clearlab-sustech/Wheel-Legged-Gym)（BSD-3-Clause），算法参考 [RSL-RL](https://github.com/leggedrobotics/rsl_rl)、[DreamWaQ](https://github.com/Manaro-Alpha/DreamWaQ) 与 [HIMLoco](https://github.com/InternRobotics/HIMLoco)。完整第三方声明见 [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)。
