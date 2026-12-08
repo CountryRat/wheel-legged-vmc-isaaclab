@@ -224,6 +224,7 @@ class PPODreamWaq:
         with torch.no_grad():
             p_boot, r_mean, r_std, cv_r = self._compute_p_boot_from_episode_rewards()
 
+        valid_vae_batches = 0
         generator = self.storage.mini_batch_generator(self.num_mini_batches, self.num_learning_epochs)
         for raw_batch in generator:
             (
@@ -311,48 +312,51 @@ class PPODreamWaq:
             self.optimizer.step()
 
             valid = (dones_batch == 0).squeeze(-1).bool()
-            if not torch.any(valid):
-                valid = torch.ones_like(valid, dtype=torch.bool)
-            vel_target = self._velocity_target(observation_batch)
-            decode_target = next_observation_batch.get("policy", observation_batch["policy"]).detach()
-
             batch_recon = 0.0
             batch_est = 0.0
             batch_kld = 0.0
             substeps = max(self.num_adaptation_module_substeps, 1)
-            for _ in range(substeps):
-                self.vae_optimizer.zero_grad()
-                _, code_vel, _, decode, _, _, mean_latent, logvar_latent = self.policy.cenet_forward(
-                    observation_batch, sample=True
-                )
-                recons_loss = nn.functional.mse_loss(decode, decode_target, reduction="none").mean(dim=-1)
-                vel_loss = nn.functional.mse_loss(code_vel, vel_target, reduction="none").mean(dim=-1)
-                kld_loss = -0.5 * torch.sum(
-                    1 + logvar_latent - mean_latent.pow(2) - logvar_latent.exp(),
-                    dim=-1,
-                )
-                vae_loss = (recons_loss[valid] + vel_loss[valid] + self.kl_weight * kld_loss[valid]).mean()
-                vae_loss.backward()
-                nn.utils.clip_grad_norm_(self.policy.cenet_parameters(), self.max_grad_norm)
-                self.vae_optimizer.step()
-                batch_recon += recons_loss[valid].mean().item()
-                batch_est += vel_loss[valid].mean().item()
-                batch_kld += kld_loss[valid].mean().item()
+            if torch.any(valid):
+                vel_target = self._velocity_target(observation_batch)
+                decode_target = next_observation_batch.get("policy", observation_batch["policy"]).detach()
+                for _ in range(substeps):
+                    self.vae_optimizer.zero_grad()
+                    _, code_vel, _, decode, _, _, mean_latent, logvar_latent = self.policy.cenet_forward(
+                        observation_batch, sample=True
+                    )
+                    recons_loss = nn.functional.mse_loss(decode, decode_target, reduction="none").mean(dim=-1)
+                    vel_loss = nn.functional.mse_loss(code_vel, vel_target, reduction="none").mean(dim=-1)
+                    kld_loss = -0.5 * torch.sum(
+                        1 + logvar_latent - mean_latent.pow(2) - logvar_latent.exp(),
+                        dim=-1,
+                    )
+                    vae_loss = (recons_loss[valid] + vel_loss[valid] + self.kl_weight * kld_loss[valid]).mean()
+                    vae_loss.backward()
+                    nn.utils.clip_grad_norm_(self.policy.cenet_parameters(), self.max_grad_norm)
+                    self.vae_optimizer.step()
+                    batch_recon += recons_loss[valid].mean().item()
+                    batch_est += vel_loss[valid].mean().item()
+                    batch_kld += kld_loss[valid].mean().item()
+                valid_vae_batches += 1
+                mean_rl_loss_dict["recon"] += batch_recon / substeps
+                mean_rl_loss_dict["est"] += batch_est / substeps
+                mean_rl_loss_dict["kld"] += batch_kld / substeps
 
             mean_rl_loss_dict["value_function"] += value_loss.item()
             mean_rl_loss_dict["surrogate"] += surrogate_loss.item()
             mean_rl_loss_dict["entropy"] += entropy_batch.mean().item()
-            mean_rl_loss_dict["recon"] += batch_recon / substeps
-            mean_rl_loss_dict["est"] += batch_est / substeps
-            mean_rl_loss_dict["kld"] += batch_kld / substeps
             mean_rl_loss_dict["adaboot_coef"] += adaboot_coef.item()
             mean_rl_loss_dict["adaboot_r_mean"] += r_mean.item()
             mean_rl_loss_dict["adaboot_r_std"] += r_std.item()
             mean_rl_loss_dict["adaboot_cv_r"] += cv_r.item()
 
         num_updates = self.num_learning_epochs * self.num_mini_batches
+        vae_denom = max(valid_vae_batches, 1)
         for key in mean_rl_loss_dict:
-            mean_rl_loss_dict[key] /= num_updates
+            if key in ("recon", "est", "kld"):
+                mean_rl_loss_dict[key] /= vae_denom
+            else:
+                mean_rl_loss_dict[key] /= num_updates
 
         self.storage.clear()
         return {**mean_rl_loss_dict}

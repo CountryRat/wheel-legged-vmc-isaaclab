@@ -73,6 +73,8 @@ class ActorCriticHIM(nn.Module):
             init_noise_std=1.0,
             estimator_feature_clip: float = 50.0,
             action_mean_clip: float = 20.0,
+            vel_slice: tuple[int, int] | None = None,
+            next_obs_slice: tuple[int, int] | None = None,
             **kwargs):
         if kwargs:
             print("ActorCritic.__init__ got unexpected arguments, which will be ignored: " + str([key for key in kwargs.keys()]))
@@ -94,6 +96,8 @@ class ActorCriticHIM(nn.Module):
             temporal_steps=self.history_size, 
             num_one_step_obs=num_actor_obs,
             num_estimate=self.num_estimate,
+            vel_slice=vel_slice,
+            next_obs_slice=next_obs_slice,
         )
 
         # Policy

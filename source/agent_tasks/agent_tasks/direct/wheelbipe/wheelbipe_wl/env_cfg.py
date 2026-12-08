@@ -12,7 +12,7 @@ import isaaclab.sim as sim_utils
 from isaaclab.assets import ArticulationCfg
 from isaaclab.envs import DirectRLEnvCfg
 from isaaclab.scene import InteractiveSceneCfg
-from isaaclab.sensors import ContactSensorCfg
+from isaaclab.sensors import ContactSensorCfg, RayCasterCfg
 from isaaclab.sim import PhysxCfg, SimulationCfg
 from isaaclab.terrains import TerrainImporterCfg
 from isaaclab.utils import configclass
@@ -22,6 +22,12 @@ from agent_world.assets.wheelbipe_wl import (
     WL_HIP_OFFSET_X,
     WL_THIGH_LENGTH,
     Wheelbipe_WL_VMC_CFG,
+)
+from agent_tasks.direct.wheelbipe.wheelbipe_wl.terrains_cfg import (
+    WL_HEIGHT_SCAN_CLIP,
+    WL_HEIGHT_SCAN_NUM_POINTS,
+    WL_RM_ROUGH_TERRAINS_CFG,
+    make_wl_height_scanner_cfg,
 )
 
 
@@ -165,3 +171,71 @@ class WheelbipeWLVmcFlatEnvCfg(DirectRLEnvCfg):
 
     # Optional fixed evaluation command override (None = normal random sampling)
     fixed_command: tuple[float, float, float] | None = None
+
+    # Step 2 extension switches (defaults keep Step 1 Robotics-Wheelbipe-WL-VMC-Flat-v0 unchanged)
+    use_vmc: bool = True
+    use_estimator_obs: bool = False
+    num_obs_hist: int = 5
+    n_state_est: int = 3
+    num_single_obs: int = 27
+    num_height_scan_points: int = WL_HEIGHT_SCAN_NUM_POINTS
+    height_scan_clip: tuple[float, float] = WL_HEIGHT_SCAN_CLIP
+    height_scanner: RayCasterCfg | None = None
+    spawn_z_clearance: float = 0.0
+
+    # Joint-space PD control parameters (used only when use_vmc=False)
+    # Left leg:  q_ref = q_def + scale * a_leg
+    # Right leg: q_ref = q_def - scale * a_leg (mirrored so +a yields symmetric motion)
+    joint_pd_action_scale_hip: float = 0.6
+    joint_pd_action_scale_knee: float = 0.6
+    joint_pd_kp: float = 40.0
+    joint_pd_kd: float = 1.5
+
+
+@configclass
+class WheelbipeWLEstimatorFlatEnvCfg(WheelbipeWLVmcFlatEnvCfg):
+    """Flat-ground VMC environment with 5-frame history and 65D privileged critic for HIM / DreamWaQ."""
+
+    use_vmc: bool = True
+    use_estimator_obs: bool = True
+    num_obs_hist: int = 5
+    n_state_est: int = 3
+    num_single_obs: int = 27
+    num_height_scan_points: int = WL_HEIGHT_SCAN_NUM_POINTS  # H = 35 -> D = 30 + 35 = 65
+    observation_space: dict[str, int] = {
+        "policy": 27,
+        "policy_hist": 27 * 5,
+        "critic": 30 + WL_HEIGHT_SCAN_NUM_POINTS,
+        "prev_critic": 30 + WL_HEIGHT_SCAN_NUM_POINTS,
+    }
+    state_space: int = 30 + WL_HEIGHT_SCAN_NUM_POINTS
+    height_scanner: RayCasterCfg | None = make_wl_height_scanner_cfg("/World/ground")
+
+
+@configclass
+class WheelbipeWLEstimatorRoughEnvCfg(WheelbipeWLEstimatorFlatEnvCfg):
+    """RM low-difficulty rough terrain VMC environment for HIMLoco / DreamWaQ."""
+
+    terrain: TerrainImporterCfg = TerrainImporterCfg(
+        prim_path="/World/ground",
+        terrain_type="generator",
+        terrain_generator=WL_RM_ROUGH_TERRAINS_CFG,
+        max_init_terrain_level=None,
+        collision_group=-1,
+        physics_material=sim_utils.RigidBodyMaterialCfg(
+            friction_combine_mode="multiply",
+            restitution_combine_mode="multiply",
+            static_friction=1.0,
+            dynamic_friction=1.0,
+            restitution=0.0,
+        ),
+        debug_vis=False,
+    )
+    spawn_z_clearance: float = 0.02
+
+
+@configclass
+class WheelbipeWLJointPDRoughEnvCfg(WheelbipeWLEstimatorRoughEnvCfg):
+    """Paired joint-space PD control ablation (use_vmc=False) on identical RM rough terrains."""
+
+    use_vmc: bool = False
