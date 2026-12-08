@@ -29,6 +29,7 @@ class RolloutStorageDreamWaq:
             self.actions_log_prob = None
             self.action_mean = None
             self.action_sigma = None
+            self.actor_code = None
             self.hidden_states = None
         
         def clear(self):
@@ -41,6 +42,7 @@ class RolloutStorageDreamWaq:
             observations_shape,
             actions_shape,
             device="cpu",
+            latent_shape: int | None = None,
     ):
         assert isinstance(observations_shape, dict)
         # store inputs
@@ -49,6 +51,7 @@ class RolloutStorageDreamWaq:
         self.num_envs = num_envs
         self.observations_shape = observations_shape
         self.actions_shape = actions_shape
+        self.latent_shape = latent_shape
 
         # Core
         self.observations = {k: torch.zeros(num_transitions_per_env, num_envs, v, device=self.device) for k, v in
@@ -66,6 +69,11 @@ class RolloutStorageDreamWaq:
         self.advantages = torch.zeros(num_transitions_per_env, num_envs, 1, device=self.device)
         self.mu = torch.zeros(num_transitions_per_env, num_envs, actions_shape, device=self.device)
         self.sigma = torch.zeros(num_transitions_per_env, num_envs, actions_shape, device=self.device)
+        self.actor_codes = (
+            torch.zeros(num_transitions_per_env, num_envs, latent_shape, device=self.device)
+            if latent_shape is not None
+            else None
+        )
 
         self.num_transitions_per_env = num_transitions_per_env
         self.num_envs = num_envs
@@ -98,6 +106,8 @@ class RolloutStorageDreamWaq:
         self.actions_log_prob[self.step].copy_(transition.actions_log_prob.view(-1, 1))
         self.mu[self.step].copy_(transition.action_mean)
         self.sigma[self.step].copy_(transition.action_sigma)
+        if self.actor_codes is not None and transition.actor_code is not None:
+            self.actor_codes[self.step].copy_(transition.actor_code)
         self._save_hidden_states(transition.hidden_states)
         self.step += 1
 
@@ -161,6 +171,7 @@ class RolloutStorageDreamWaq:
         advantages = self.advantages.flatten(0, 1)
         old_mu = self.mu.flatten(0, 1)
         old_sigma = self.sigma.flatten(0, 1)
+        actor_codes = self.actor_codes.flatten(0, 1) if self.actor_codes is not None else None
 
         for epoch in range(num_epochs):
             for i in range(num_mini_batches):
@@ -182,9 +193,10 @@ class RolloutStorageDreamWaq:
                 advantages_batch = advantages[batch_idx]
                 old_mu_batch = old_mu[batch_idx]
                 old_sigma_batch = old_sigma[batch_idx]
+                actor_codes_batch = actor_codes[batch_idx] if actor_codes is not None else None
                 yield observations_batch, actions_batch, target_values_batch, advantages_batch, returns_batch, rewards_batch, \
                        old_actions_log_prob_batch, old_mu_batch, old_sigma_batch, (None, None), None, \
-                       next_observations_batch, dones_batch
+                       next_observations_batch, dones_batch, actor_codes_batch
                 
 
 
@@ -242,6 +254,11 @@ class RolloutStorageHIM:
         self.advantages = torch.zeros(num_transitions_per_env, num_envs, 1, device=self.device)
         self.mu = torch.zeros(num_transitions_per_env, num_envs, actions_shape, device=self.device)
         self.sigma = torch.zeros(num_transitions_per_env, num_envs, actions_shape, device=self.device)
+        self.actor_codes = (
+            torch.zeros(num_transitions_per_env, num_envs, latent_shape, device=self.device)
+            if latent_shape is not None
+            else None
+        )
 
         self.num_transitions_per_env = num_transitions_per_env
         self.num_envs = num_envs
@@ -351,6 +368,7 @@ class RolloutStorageWithCost:
             self.actions_log_prob = None
             self.action_mean = None
             self.action_sigma = None
+            self.actor_code = None
             self.hidden_states = None
 
         def clear(self):

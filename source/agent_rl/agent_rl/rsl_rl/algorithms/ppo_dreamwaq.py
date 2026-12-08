@@ -45,6 +45,7 @@ class PPODreamWaq:
         desired_kl=0.01,
         device="cpu",
         normalize_advantage_per_mini_batch=False,
+        reuse_rollout_latent: bool = True,
         multi_gpu_cfg: dict | None = None,
         **kwargs,
     ):
@@ -82,6 +83,7 @@ class PPODreamWaq:
         self.num_adaptation_module_substeps = int(num_adaptation_module_substeps)
         self.kl_weight = kl_weight
         self.normalize_advantage_per_mini_batch = normalize_advantage_per_mini_batch
+        self.reuse_rollout_latent = bool(reuse_rollout_latent)
 
         self.adaboot_reward_window_size = int(kwargs.pop("adaboot_reward_window_size", 1024))
         self.adaboot_reward_cv_scale = float(kwargs.pop("adaboot_reward_cv_scale", 0.5))
@@ -92,7 +94,15 @@ class PPODreamWaq:
         self._ep_return_window: deque[float] = deque(maxlen=self.adaboot_reward_window_size)
 
     def init_storage(self, num_envs, num_transitions_per_env, observations_shape, action_shape):
-        self.storage = RolloutStorageDreamWaq(num_envs, num_transitions_per_env, observations_shape, action_shape, self.device)
+        latent_shape = int(self.policy.num_estimate + self.policy.num_latent)
+        self.storage = RolloutStorageDreamWaq(
+            num_envs,
+            num_transitions_per_env,
+            observations_shape,
+            action_shape,
+            self.device,
+            latent_shape=latent_shape,
+        )
         self._ep_partial_returns = torch.zeros(num_envs, device=self.device)
         self._ep_return_window.clear()
 
@@ -108,6 +118,9 @@ class PPODreamWaq:
         self.transition.actions_log_prob = self.policy.get_actions_log_prob(self.transition.actions).detach()
         self.transition.action_mean = self.policy.action_mean.detach()
         self.transition.action_sigma = self.policy.action_std.detach()
+        self.transition.actor_code = (
+            self.policy.last_actor_code.detach() if self.policy.last_actor_code is not None else None
+        )
         self.transition.observations = obs_dict
         return self.transition.actions
 
@@ -159,7 +172,9 @@ class PPODreamWaq:
         return p_boot, r_mean, r_std, cv_r
 
     def _unpack_batch(self, batch):
-        return batch
+        if len(batch) == 14:
+            return batch
+        return (*batch, None)
         # if len(batch) == 13:
         #     return batch
         # (
@@ -241,10 +256,17 @@ class PPODreamWaq:
                 masks_batch,
                 next_observation_batch,
                 dones_batch,
+                actor_code_batch,
             ) = self._unpack_batch(raw_batch)
 
             self.policy.set_adaboot_p_boot(p_boot)
-            self.policy.act(observation_batch, masks=masks_batch, hidden_states=hid_states_batch[0])
+            update_actor_code = actor_code_batch if self.reuse_rollout_latent else None
+            self.policy.act(
+                observation_batch,
+                actor_code=update_actor_code,
+                masks=masks_batch,
+                hidden_states=hid_states_batch[0],
+            )
             actions_log_prob_batch = self.policy.get_actions_log_prob(actions_batch)
             value_batch = self.policy.evaluate(observation_batch, masks=masks_batch, hidden_states=hid_states_batch[1])
             mu_batch = self.policy.action_mean
@@ -310,6 +332,13 @@ class PPODreamWaq:
             loss.backward()
             nn.utils.clip_grad_norm_(self.policy.parameters(), self.max_grad_norm)
             self.optimizer.step()
+            if getattr(self.policy, "max_noise_std", None) is not None:
+                with torch.no_grad():
+                    if self.policy.noise_std_type == "scalar":
+                        self.policy.std.clamp_(min=1.0e-3, max=self.policy.max_noise_std)
+                    elif self.policy.noise_std_type == "log":
+                        import math as _math
+                        self.policy.log_std.clamp_(min=_math.log(1.0e-3), max=_math.log(self.policy.max_noise_std))
 
             valid = (dones_batch == 0).squeeze(-1).bool()
             batch_recon = 0.0

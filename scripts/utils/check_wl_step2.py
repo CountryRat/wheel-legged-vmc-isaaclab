@@ -165,6 +165,39 @@ def _run_alg_unit_checks() -> None:
         flush=True,
     )
 
+    # 2b. PPODreamWaq frozen-weight rollout-latent consistency check (ratio == 1, zero-update KL ~ 0)
+    ac_dw.eval()
+    alg_dw_frozen = PPODreamWaq(
+        ac_dw, num_learning_epochs=1, num_mini_batches=1, reuse_rollout_latent=True, device=device
+    )
+    alg_dw_frozen.init_storage(num_envs=16, num_transitions_per_env=2, observations_shape=obs_shapes, action_shape=6)
+    with torch.no_grad():
+        for _ in range(2):
+            obs_d = {k: torch.randn(16, v, device=device) for k, v in obs_shapes.items()}
+            _ = alg_dw_frozen.act(obs_d)
+            alg_dw_frozen.process_env_step(
+                rewards=torch.zeros(16, device=device),
+                dones=torch.zeros(16, device=device),
+                extras={},
+                next_obs_dict=obs_d,
+            )
+        alg_dw_frozen.compute_returns({k: torch.randn(16, v, device=device) for k, v in obs_shapes.items()})
+        raw_b = next(alg_dw_frozen.storage.mini_batch_generator(1, 1))
+        (
+            obs_b, act_b, _, _, _, _, old_logp_b, old_mu_b, old_sigma_b, hid_b, masks_b, _, _, code_b
+        ) = alg_dw_frozen._unpack_batch(raw_b)
+        alg_dw_frozen.policy.act(obs_b, actor_code=code_b, masks=masks_b, hidden_states=hid_b[0])
+        new_logp = alg_dw_frozen.policy.get_actions_log_prob(act_b)
+        ratio = torch.exp(new_logp - old_logp_b.squeeze(-1))
+        max_ratio_err = (ratio - 1.0).abs().max().item()
+        max_mu_err = (alg_dw_frozen.policy.action_mean - old_mu_b).abs().max().item()
+        assert max_mu_err < 1e-6, f"Frozen-weight mu mismatch: {max_mu_err}"
+        assert max_ratio_err < 1e-5, f"Frozen-weight PPO ratio != 1: max|r-1|={max_ratio_err}"
+    print(
+        f"  [PASS] PPODreamWaq frozen-weight consistency: max|d_mu|={max_mu_err:.1e}, max|ratio-1|={max_ratio_err:.1e}",
+        flush=True,
+    )
+
     # 3. Privileged observation independence test for BOTH HIM and DreamWaQ inference
     ac_him = ActorCriticHIM(
         num_actor_obs=27,
