@@ -6,6 +6,7 @@ __pycache__/
 # Training outputs / logs
 outputs/*
 logs/*
+source/agent_world/agent_world/assets/generated/
 
 # C extensions
 *.so
