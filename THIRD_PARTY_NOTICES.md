@@ -56,3 +56,14 @@
 - **版权**：Copyright (c) 2021, ETH Zurich / Nikita Rudin；Copyright (c) 2021, NVIDIA CORPORATION & AFFILIATES
 
   上述所有受影响文件均整合于 `rsl_rl` 框架内，遵循该框架的 BSD-3-Clause 许可（要求保留版权声明与免责声明）。
+
+## 5. Wheel-Legged-Gym（南科大 CLEAR Lab）
+
+- **仓库**：<https://github.com/clearlab-sustech/Wheel-Legged-Gym>
+- **参考提交**：`c354431`
+- **许可协议**：仓库根目录 `LICENSE` 为 **BSD-3-Clause**（Copyright (c) 2021, ETH Zurich, Nikita Rudin；Copyright (c) 2021, NVIDIA CORPORATION & AFFILIATES），`resources/robots/wl/package.xml` 声明 `<license>BSD</license>`；上游仓库中未附带 `licenses/assets/` 目录，因此本仓库不直接再分发其 `.STL` 网格文件，而是由本机原版路径（可通过环境变量 `WL_ASSET_SOURCE_DIR` 配置，默认 `/mnt/rl_data/Wheel-Legged-Gym/resources/robots/wl`）在本地生成导入副本（仅将左右轮关节由 `revolute` 改为 `continuous`）。
+- **受影响 / 参考的文件**：
+  - `source/agent_world/agent_world/assets/wheelbipe_wl.py`
+  - `source/agent_tasks/agent_tasks/direct/wheelbipe/wheelbipe_wl/vmc.py`（保留 BSD-3-Clause 版权声明，并修正了上游 `wheel_legged_vmc.py` 中首关节角力矩雅可比项 `-t12` 与 FK `∂θ/∂q1` 不一致的问题）
+  - `source/agent_tasks/agent_tasks/direct/wheelbipe/wheelbipe_wl/env_cfg.py`
+  - `source/agent_tasks/agent_tasks/direct/wheelbipe/wheelbipe_wl/env.py`
