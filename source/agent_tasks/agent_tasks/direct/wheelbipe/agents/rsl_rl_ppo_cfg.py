@@ -531,3 +531,46 @@ class WheelbipeWLVmcHardDreamWaqPPORunnerCfg(WheelbipeWLVmcRoughDreamWaqPPORunne
         max_grad_norm=1.0,
         reuse_rollout_latent=True,
     )
+
+
+@configclass
+class WheelbipeWLVmcRoughFrictionDRDreamWaqPPORunnerCfg(WheelbipeWLVmcRoughDreamWaqPPORunnerCfg):
+    """Single-variable wheel friction DR fine-tune config (warm-started from Step 4A model_799.pt)."""
+
+    max_iterations = 500
+    save_interval = 250
+    experiment_name = "wheelbipe_wl_vmc_rough_frictiondr_dreamwaq"
+    policy = dict(
+        class_name="ActorCriticDreamWaq",
+        init_noise_std=0.45,
+        max_noise_std=0.65,
+        actor_hidden_dims=[256, 128, 64],
+        critic_hidden_dims=[256, 128, 64],
+        cenet_encoder_hidden_dims=[128, 64],
+        cenet_decoder_hidden_dims=[64, 128],
+        activation="elu",
+        adaboot_mode="off",
+        adaboot_min=0.0,
+        adaboot_max=1.0,
+        adaboot_temperature=1.0,
+        adaboot_bias=0.0,
+    )
+    algorithm = dict(
+        class_name="PPODreamWaq",
+        value_loss_coef=1.0,
+        use_clipped_value_loss=True,
+        clip_param=0.2,
+        entropy_coef=0.002,
+        num_learning_epochs=5,
+        num_mini_batches=4,
+        learning_rate=3.0e-4,
+        vae_learning_rate=3.0e-4,
+        num_adaptation_module_substeps=1,
+        kl_weight=1.0,
+        schedule="adaptive",
+        gamma=0.99,
+        lam=0.95,
+        desired_kl=0.01,
+        max_grad_norm=1.0,
+        reuse_rollout_latent=True,
+    )

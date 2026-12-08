@@ -355,3 +355,28 @@ class WheelbipeWLVmcHardEnvCfg(WheelbipeWLEstimatorRoughEnvCfg):
     reset_yaw_random: bool = True
     action_delay_max_steps: int = 2
     obs_noise_enable: bool = True
+
+
+@configclass
+class WLFrictionOnlyEventCfg:
+    """Single-variable wheel friction DR targeting the verified mu=0.25/0.30 failure baseline."""
+
+    wheel_friction = EventTerm(
+        func=mdp.randomize_rigid_body_material,
+        mode="startup",
+        params={
+            "asset_cfg": SceneEntityCfg("robot", body_names=".*_wheel_Link"),
+            "static_friction_range": (0.22, 1.40),
+            "dynamic_friction_range": (0.20, 1.25),
+            "restitution_range": (0.0, 0.05),
+            "num_buckets": 64,
+            "make_consistent": True,
+        },
+    )
+
+
+@configclass
+class WheelbipeWLVmcRoughFrictionDREnvCfg(WheelbipeWLEstimatorRoughEnvCfg):
+    """Identical to Step 2/4A RM rough env except single-variable wheel friction DR (mu in 0.22..1.40)."""
+
+    events: WLFrictionOnlyEventCfg = WLFrictionOnlyEventCfg()

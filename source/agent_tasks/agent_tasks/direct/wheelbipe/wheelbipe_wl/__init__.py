@@ -84,3 +84,14 @@ gym.register(
         "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:WheelbipeWLVmcHardDreamWaqPPORunnerCfg",
     },
 )
+
+# Step 4D (Single-variable Friction DR): Identical RM rough env + wheel friction DR (mu in 0.22..1.40)
+gym.register(
+    id="Robotics-Wheelbipe-WL-VMC-Rough-FrictionDR-DreamWaQ-v0",
+    entry_point=f"{__name__}.env:WheelbipeWLEnv",
+    disable_env_checker=True,
+    kwargs={
+        "env_cfg_entry_point": f"{__name__}.env_cfg:WheelbipeWLVmcRoughFrictionDREnvCfg",
+        "rsl_rl_cfg_entry_point": f"{agents.__name__}.rsl_rl_ppo_cfg:WheelbipeWLVmcRoughFrictionDRDreamWaqPPORunnerCfg",
+    },
+)
