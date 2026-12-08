@@ -1,8 +1,8 @@
 # Wheel-Legged VMC RL in Isaac Lab
 
-面向 **6-DoF 轮足机器人 (`wl`)** 的强化学习训练与算法验证仓库。基于 **Isaac Sim 5.1 + Isaac Lab 0.47.2 + RSL-RL** 构建 200 Hz 虚拟模型控制（VMC）与 100 Hz 策略闭环，完成上游 VMC 雅可比符号纠偏、DreamWaQ PPO 潜变量重采样 bug 定位与修复、单变量低摩擦域随机化补强，并与独立 MuJoCo + ONNX Runtime Sim2Sim 仓 [wheelbipe_ros2_sim2sim](https://github.com/CountryRat/wheelbipe_ros2_sim2sim) 形成端到端跨引擎验证闭环。
+基于**华南虎（SCUTRobotLab）Isaac Lab 轮足强化学习框架**与**南科大 CLEAR Lab 6-DoF 轮足模型（`Wheel-Legged-Gym`）**，构建 200 Hz 虚拟模型控制（VMC）+ 100 Hz 策略训练闭环。核心工作包括：修正上游 VMC 解析雅可比符号错误、定位并修复 DreamWaQ PPO 更新期潜变量重采样 bug、以及针对低摩擦失败基线做单变量域随机化补强。
 
-![MuJoCo Dual-View Comparison Showcase](docs/assets/step4_final_showcase_preview.jpg)
+> 独立跨引擎 **MuJoCo + ONNX Runtime** 部署验证、离线对齐校验与双视角对比视频套件见配套仓库：**[CountryRat/wheelbipe_ros2_sim2sim](https://github.com/CountryRat/wheelbipe_ros2_sim2sim)**。
 
 ---
 
@@ -14,7 +14,6 @@
 | GPU / 驱动 | NVIDIA RTX 5070 Ti（12 GB），Driver `580.196.07`（595 驱动在 Isaac Sim 5.1 GUI 下存在兼容问题） |
 | Python / PyTorch | Python `3.11` / PyTorch `2.7.0+cu128`（CUDA 12.8） |
 | 仿真与 RL 框架 | Isaac Sim `5.1.0` / Isaac Lab `0.47.2` / `rsl-rl-lib 3.0.1` |
-| 跨引擎验证 | MuJoCo `3.5.0` / ONNX Runtime `1.20.0`（见配套 [Sim2Sim 仓](https://github.com/CountryRat/wheelbipe_ros2_sim2sim)） |
 | 策略与控制合同 | 27D 本体观测 / 135D 5 帧历史 / 65D 特权 critic → 6D 动作（100 Hz 策略 + 200 Hz VMC/Joint-PD） |
 
 ---
@@ -26,7 +25,7 @@ flowchart LR
     A[27D 本体观测 × 5 帧历史<br/>135D policy_hist] --> B[CENet / HIM Estimator<br/>速度 + 16D 隐变量估计]
     B --> C[Actor MLP<br/>100 Hz 6D 虚拟腿/轮目标]
     C --> D[200 Hz 修正解析 VMC<br/>J^T 映射 + 力矩限幅]
-    D --> E[Isaac Lab PhysX / MuJoCo]
+    D --> E[Isaac Lab PhysX]
     E -->|65D 特权状态 + 7×5 高度图| F[Asymmetric Critic<br/>仅训练期使用]
 ```
 
@@ -34,7 +33,7 @@ flowchart LR
 
 | 模块路径 | 核心职责与改动 |
 | --- | --- |
-| `source/agent_world/.../assets/wheelbipe_wl.py` | 6-DoF WL 机器人资产与连续轮关节 URDF 封装 |
+| `source/agent_world/.../assets/wheelbipe_wl.py` | 南科大 6-DoF WL 机器人资产与连续轮关节 URDF 封装 |
 | `source/agent_tasks/.../wheelbipe_wl/vmc.py` | 批处理 200 Hz VMC 运动学与**修正解析雅可比**（修复上游 `-t12` 首连杆符号错误，4096 姿态中心差分误差 `1.24e-9`） |
 | `source/agent_tasks/.../wheelbipe_wl/env.py` & `env_cfg.py` | `DirectRLEnv` 闭环、VMC / Joint-PD 切换、5 帧历史、特权高度图、课程地形与域随机化开关 |
 | `source/agent_tasks/.../wheelbipe_wl/terrains_cfg.py` | 粗糙缓坡/碎石地形与高难课程地形（台阶/离散障碍/陡坡）配置 |
@@ -44,13 +43,11 @@ flowchart LR
 
 ---
 
-## 核心技术成果与量化结果
-
-> 下表闭环指标均在独立 **MuJoCo 3.5.0 + ONNX Runtime 1.20.0**（200 Hz 物理 / 100 Hz 策略）下测得；Isaac Lab ↔ MuJoCo 160 帧离线对齐误差：质量 `2.69e-7 kg`、轮位 `1.01e-6 m`、共享 Warp hfield `3.92e-7 m`、200 Hz VMC 力矩 `1.91e-5 Nm`。
+## 算法排障与消融实验结果
 
 ### 1. DreamWaQ PPO 潜变量重采样修复（同 `seed=42`、800 轮、`kl_weight=1.0`、零 DR）
 
-原版 `PPODreamWaq.update()` 在更新期对 VAE 潜变量重新采样，导致冻结权重零更新下仍有 `ratio_std = 0.113`、`6.25%` 触发 clip、`kl_mean = 6.12e-3`（高于自适应 LR 回升阈值 `5e-3`），学习率在 `85.1%` 的迭代中被锁死于 `1e-5`。复用 rollout 缓存的 `actor_code` 后：
+原版 `PPODreamWaq.update()` 在更新期对 VAE 潜变量重新采样，导致冻结权重零更新下仍有 `ratio_std = 0.113`、`6.25%` 触发 clip、`kl_mean = 6.12e-3`（高于自适应 LR 回升阈值 `5e-3`），学习率在 `85.1%` 的迭代中被锁死于 `1e-5`。复用 rollout 缓存的 `actor_code` 后（闭环指标经配套 MuJoCo 套件独立测得）：
 
 | 指标 | 修复前 (`DreamWaQ_orig`) | **修复后 (`DreamWaQ_fix`)** | `HIM+VMC`（对照） |
 | --- | --- | --- | --- |
@@ -65,9 +62,9 @@ flowchart LR
 
 ### 2. 单变量轮地摩擦 DR 补强（`μ ∈ [0.22, 1.40]`，热启微调 +500 轮）
 
-极端压测锁定 `DreamWaQ_fix` 的可控失败基线为低摩擦冰面（`μ = 0.20 / 0.25` 在 `0.5 s` 打滑摔倒）。仅叠加单变量轮地摩擦 DR 微调 500 轮（4.5 分钟）后，全项回归结果如下：
+跨引擎极端压测锁定 `DreamWaQ_fix` 的可控失败基线为低摩擦冰面（`μ = 0.20 / 0.25` 在 `0.5 s` 打滑摔倒）。仅叠加单变量轮地摩擦 DR 微调 500 轮（4.5 分钟）后，全项回归结果如下：
 
-| 测试工况（MuJoCo，`10 s` / 障碍 `7 s`） | `DreamWaQ_fix`（零 DR） | **`DreamWaQ_FricDR`（单加摩擦 DR）** |
+| 测试工况（独立 MuJoCo 评测） | `DreamWaQ_fix`（零 DR） | **`DreamWaQ_FricDR`（单加摩擦 DR）** |
 | --- | --- | --- |
 | 未见极限冰面 `μ = 0.20` / 冰面 `μ = 0.25` / 湿滑 `μ = 0.30` | `0/3 (0.50 s)` / `0/3 (0.57 s)` / `2/3 (4.70 s)` | **`3/3 (+5.23 m)` / `3/3 (+5.30 m)` / `3/3 (+5.32 m)`** |
 | 平地站立 `h_RMSE` / 12 组缓坡 `h_RMSE` | `6.9 mm` / `12.2 mm` | **`2.5 mm` / `9.2 mm`**（`dx=+5.28 m`, `max\|dy\|=0.36 m`） |
@@ -83,19 +80,22 @@ flowchart LR
 
 ## 快速开始
 
-### 1. 安装依赖
+### 1. 安装依赖与获取南科大 WL 模型
 
-先安装 [Isaac Sim 5.1](https://docs.isaacsim.omniverse.nvidia.com/5.1.0/installation/install_workstation.html) 与 [Isaac Lab](https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/binaries_installation.html)，然后在对应的 Python 3.11 环境中通过 `requirements.txt` 一键安装本地包：
+先安装 [Isaac Sim 5.1](https://docs.isaacsim.omniverse.nvidia.com/5.1.0/installation/install_workstation.html) 与 [Isaac Lab](https://isaac-sim.github.io/IsaacLab/main/source/setup/installation/binaries_installation.html)，拉取南科大 `Wheel-Legged-Gym` 提供 `.STL` 模型路径，并一键安装本仓库本地包：
 
 ```bash
 conda activate isaaclab
 pip install -r requirements.txt
+
+# 获取南科大 CLEAR Lab WL 机器人模型（本仓库不直接再分发第三方 .STL）
+git clone https://github.com/clearlab-sustech/Wheel-Legged-Gym.git
+export WL_ASSET_SOURCE_DIR=$(pwd)/Wheel-Legged-Gym/resources/robots/wl
 ```
 
 ### 2. 运行核心单元测试（无需图形界面）
 
 ```bash
-# 验证 VMC 雅可比、HIM 切片、DreamWaQ 全 done 跳过及冻结权重 PPO ratio=1 一致性
 python scripts/utils/check_wl_step2.py --mode check_alg --headless
 ```
 
@@ -125,4 +125,4 @@ python scripts/rsl_rl/train.py \
 ## 已知边界与致谢
 
 - **已知边界**：当前消融均为单训练 seed（`seed=42`，辅以冻结权重确定性机制复现）；当前任务面向贴地巡航与抗扰，未设计主动起跳指令与腾空奖励，因此高于 `~0.6 × 轮半径 (6.75 cm)` 的垂直立面台阶超出纯轮式滚动几何极限。
-- **致谢与开源许可**：本仓库基于 [SCUTRobotLab/wheeled-legged_RL](https://github.com/scutrobotlab/wheeled-legged_RL)（MIT）扩展，机器人模型与 VMC 源自 [clearlab-sustech/Wheel-Legged-Gym](https://github.com/clearlab-sustech/Wheel-Legged-Gym)（BSD-3-Clause），算法参考 [RSL-RL](https://github.com/leggedrobotics/rsl_rl)、[DreamWaQ](https://github.com/Manaro-Alpha/DreamWaQ) 与 [HIMLoco](https://github.com/InternRobotics/HIMLoco)。完整第三方声明见 [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)。
+- **致谢与开源许可**：训练框架基于华南虎 [SCUTRobotLab/wheeled-legged_RL](https://github.com/scutrobotlab/wheeled-legged_RL)（MIT），6-DoF 轮足模型与 VMC 框架源自南科大 [clearlab-sustech/Wheel-Legged-Gym](https://github.com/clearlab-sustech/Wheel-Legged-Gym)（BSD-3-Clause），算法参考 [RSL-RL](https://github.com/leggedrobotics/rsl_rl)、[DreamWaQ](https://github.com/Manaro-Alpha/DreamWaQ) 与 [HIMLoco](https://github.com/InternRobotics/HIMLoco)。完整第三方声明见 [docs/THIRD_PARTY_NOTICES.md](docs/THIRD_PARTY_NOTICES.md)。
