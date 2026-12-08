@@ -1,0 +1,5 @@
+# Install inside your Isaac Sim 5.1 + Isaac Lab 0.47.2 (Python 3.11) environment:
+#   pip install -r requirements.txt
+-e ./source/agent_world
+-e ./source/agent_tasks
+-e ./source/agent_rl
