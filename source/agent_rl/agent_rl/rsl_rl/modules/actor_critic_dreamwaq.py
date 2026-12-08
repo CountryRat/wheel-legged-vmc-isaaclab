@@ -36,6 +36,7 @@ class ActorCriticDreamWaq(ActorCritic):
         cenet_decoder_hidden_dims=(64, 128),
         init_noise_std=1.0,
         noise_std_type: str = "scalar",
+        max_noise_std: float | None = None,
         cenet_logvar_clip: float | None = 10.0,
         cenet_feature_clip: float | None = 50.0,
         action_mean_clip: float | None = 20.0,
@@ -52,6 +53,7 @@ class ActorCriticDreamWaq(ActorCritic):
         self.cenet_logvar_clip = None if cenet_logvar_clip is None else float(cenet_logvar_clip)
         self.cenet_feature_clip = None if cenet_feature_clip is None else float(cenet_feature_clip)
         self.action_mean_clip = None if action_mean_clip is None else float(action_mean_clip)
+        self.max_noise_std = None if max_noise_std is None else float(max_noise_std)
 
         actor_hidden_dims = kwargs.pop("actor_hidden_dims", [512, 256, 128])
         critic_hidden_dims = kwargs.pop("critic_hidden_dims", [512, 256, 128])
@@ -105,6 +107,7 @@ class ActorCriticDreamWaq(ActorCritic):
 
         self.distribution = None
         self.last_code_vel: torch.Tensor | None = None
+        self.last_actor_code: torch.Tensor | None = None
         self.last_adaboot_alpha: torch.Tensor | None = None
         self.adaboot_p_boot: torch.Tensor | float | None = None
         Normal.set_default_validate_args(False)
@@ -241,14 +244,18 @@ class ActorCriticDreamWaq(ActorCritic):
         else:
             raise ValueError(f"Unknown standard deviation type: {self.noise_std_type}. Should be 'scalar' or 'log'")
         std = torch.nan_to_num(std, nan=1.0, posinf=10.0, neginf=1.0e-6).clamp_min(1.0e-6)
+        if self.max_noise_std is not None:
+            std = std.clamp_max(self.max_noise_std)
         self.distribution = Normal(mean, std)
 
-    def act(self, obs_dict, **kwargs):
-        _, code_vel, code_latent, _, mean_vel, logvar_vel, _, _ = self.cenet_forward(obs_dict, sample=True)
-        self.last_code_vel = code_vel.detach()
-        gt_vel = self._teacher_velocity_from_obs(obs_dict)
-        code_vel = self._adaboot_velocity(code_vel, mean_vel, logvar_vel, gt_vel=gt_vel)
-        actor_code = torch.cat((code_vel, code_latent), dim=-1)
+    def act(self, obs_dict, actor_code: torch.Tensor | None = None, **kwargs):
+        if actor_code is None:
+            _, code_vel, code_latent, _, mean_vel, logvar_vel, _, _ = self.cenet_forward(obs_dict, sample=True)
+            self.last_code_vel = code_vel.detach()
+            gt_vel = self._teacher_velocity_from_obs(obs_dict)
+            code_vel = self._adaboot_velocity(code_vel, mean_vel, logvar_vel, gt_vel=gt_vel)
+            actor_code = torch.cat((code_vel, code_latent), dim=-1)
+        self.last_actor_code = actor_code.detach()
         observations = torch.cat((self._sanitize_tensor(obs_dict["policy"]), actor_code), dim=-1)
         self.update_distribution(observations)
         return self.distribution.sample()
