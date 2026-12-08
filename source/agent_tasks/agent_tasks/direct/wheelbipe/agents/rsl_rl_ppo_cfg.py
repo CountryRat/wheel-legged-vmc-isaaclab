@@ -379,3 +379,112 @@ class WheelbipeWLVmcFlatPPORunnerCfg(RslRlOnPolicyRunnerCfg):
         desired_kl=0.01,
         max_grad_norm=1.0,
     )
+
+
+@configclass
+class WheelbipeWLVmcFlatHIMPPORunnerCfg(RslRlOnPolicyRunnerCfg):
+    """HIMLoco runner config for WL flat-ground VMC (explicit WL slices: vel=[27:30], next_obs=[0:27])."""
+
+    runner_class = "OnPolicyHIMRunner"
+    num_steps_per_env = 24
+    max_iterations = 500
+    save_interval = 100
+    experiment_name = "wheelbipe_wl_vmc_flat_him"
+    empirical_normalization = False
+    clip_actions = None
+    policy = dict(
+        class_name="ActorCriticHIM",
+        init_noise_std=1.0,
+        actor_hidden_dims=[256, 128, 64],
+        critic_hidden_dims=[256, 128, 64],
+        activation="elu",
+        vel_slice=(27, 30),
+        next_obs_slice=(0, 27),
+    )
+    algorithm = dict(
+        class_name="PPOHIM",
+        value_loss_coef=1.0,
+        use_clipped_value_loss=True,
+        clip_param=0.2,
+        entropy_coef=0.008,
+        num_learning_epochs=5,
+        num_mini_batches=4,
+        learning_rate=1.0e-3,
+        schedule="adaptive",
+        gamma=0.99,
+        lam=0.95,
+        desired_kl=0.01,
+        max_grad_norm=1.0,
+    )
+
+
+@configclass
+class WheelbipeWLVmcFlatDreamWaqPPORunnerCfg(RslRlOnPolicyRunnerCfg):
+    """DreamWaQ CENet runner config for WL flat-ground VMC (adaboot_mode='off' for clean estimator eval)."""
+
+    runner_class = "OnPolicyDreamWaqRunner"
+    num_steps_per_env = 24
+    max_iterations = 500
+    save_interval = 100
+    experiment_name = "wheelbipe_wl_vmc_flat_dreamwaq"
+    empirical_normalization = False
+    clip_actions = None
+    policy = dict(
+        class_name="ActorCriticDreamWaq",
+        init_noise_std=1.0,
+        actor_hidden_dims=[256, 128, 64],
+        critic_hidden_dims=[256, 128, 64],
+        cenet_encoder_hidden_dims=[128, 64],
+        cenet_decoder_hidden_dims=[64, 128],
+        activation="elu",
+        adaboot_mode="off",
+        adaboot_min=0.0,
+        adaboot_max=1.0,
+        adaboot_temperature=1.0,
+        adaboot_bias=0.0,
+    )
+    algorithm = dict(
+        class_name="PPODreamWaq",
+        value_loss_coef=1.0,
+        use_clipped_value_loss=True,
+        clip_param=0.2,
+        entropy_coef=0.008,
+        num_learning_epochs=5,
+        num_mini_batches=4,
+        learning_rate=1.0e-3,
+        vae_learning_rate=1.0e-3,
+        num_adaptation_module_substeps=1,
+        kl_weight=1.0,
+        schedule="adaptive",
+        gamma=0.99,
+        lam=0.95,
+        desired_kl=0.01,
+        max_grad_norm=1.0,
+    )
+
+
+@configclass
+class WheelbipeWLVmcRoughHIMPPORunnerCfg(WheelbipeWLVmcFlatHIMPPORunnerCfg):
+    """HIMLoco runner config for WL RM rough terrain + VMC."""
+
+    max_iterations = 800
+    save_interval = 200
+    experiment_name = "wheelbipe_wl_vmc_rough_him"
+
+
+@configclass
+class WheelbipeWLVmcRoughDreamWaqPPORunnerCfg(WheelbipeWLVmcFlatDreamWaqPPORunnerCfg):
+    """DreamWaQ runner config for WL RM rough terrain + VMC."""
+
+    max_iterations = 800
+    save_interval = 200
+    experiment_name = "wheelbipe_wl_vmc_rough_dreamwaq"
+
+
+@configclass
+class WheelbipeWLJointPDRoughHIMPPORunnerCfg(WheelbipeWLVmcRoughHIMPPORunnerCfg):
+    """HIMLoco runner config for WL RM rough terrain + Joint-PD paired ablation (use_vmc=False)."""
+
+    max_iterations = 800
+    save_interval = 200
+    experiment_name = "wheelbipe_wl_jointpd_rough_him"

@@ -34,6 +34,8 @@ class HIMEstimator(nn.Module):
                  max_grad_norm=10.0,
                  num_prototype=32,
                  temperature=3.0,
+                 vel_slice=None,
+                 next_obs_slice=None,
                  **kwargs):
         if kwargs:
             print("Estimator_CL.__init__ got unexpected arguments, which will be ignored: " + str(
@@ -47,6 +49,25 @@ class HIMEstimator(nn.Module):
         self.num_latent = enc_hidden_dims[-1]
         self.max_grad_norm = max_grad_norm
         self.temperature = temperature
+        # Explicit target slices (defaults preserve legacy V14 behavior)
+        self.vel_slice = (
+            (self.num_one_step_obs, self.num_one_step_obs + self.num_estimate)
+            if vel_slice is None
+            else (int(vel_slice[0]), int(vel_slice[1]))
+        )
+        self.next_obs_slice = (
+            (self.num_estimate, self.num_one_step_obs + self.num_estimate)
+            if next_obs_slice is None
+            else (int(next_obs_slice[0]), int(next_obs_slice[1]))
+        )
+        if (self.vel_slice[1] - self.vel_slice[0]) != self.num_estimate:
+            raise ValueError(
+                f"vel_slice {self.vel_slice} width does not match num_estimate={self.num_estimate}"
+            )
+        if (self.next_obs_slice[1] - self.next_obs_slice[0]) != self.num_one_step_obs:
+            raise ValueError(
+                f"next_obs_slice {self.next_obs_slice} width does not match num_one_step_obs={self.num_one_step_obs}"
+            )
 
         # Encoder
         enc_input_dim = self.temporal_steps * self.num_one_step_obs
@@ -95,8 +116,8 @@ class HIMEstimator(nn.Module):
             for param_group in self.optimizer.param_groups:
                 param_group['lr'] = self.learning_rate
                 
-        vel = next_critic_obs[:, self.num_one_step_obs:self.num_one_step_obs+self.num_estimate].detach()
-        next_obs = next_critic_obs.detach()[:, self.num_estimate:self.num_one_step_obs+self.num_estimate]
+        vel = next_critic_obs[:, self.vel_slice[0]:self.vel_slice[1]].detach()
+        next_obs = next_critic_obs.detach()[:, self.next_obs_slice[0]:self.next_obs_slice[1]]
 
         z_s = self.encoder(obs_history)
         z_t = self.target(next_obs)
